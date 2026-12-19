@@ -143,4 +143,26 @@ public interface FarmPlannerConfig extends Config
 	{
 		return false;
 	}
+
+	@ConfigItem(
+		keyName = "hesporiInfoBox",
+		name = "Hespori timer",
+		description = "Show how long until your Hespori is fully grown (keeps counting while you are offline)",
+		position = 20
+	)
+	default boolean hesporiInfoBox()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "hesporiNotify",
+		name = "Hespori notification",
+		description = "Send a notification when your Hespori is fully grown",
+		position = 21
+	)
+	default boolean hesporiNotify()
+	{
+		return true;
+	}
 }

@@ -20,6 +20,8 @@ A RuneLite plugin that looks at your bank and plans your farm run for you.
 - **Take list turns green** for items you already carry; the bank only highlights what you still need.
 - **Run finishes by itself**: when every step is done, highlights turn off and you get a summary with the XP.
 - **Saplings tab**: pick trees or fruit trees and the plugin plans one inventory of saplings from your best seeds (pots, trowel, watering can), tracks seeds, seedlings and saplings, and highlights the items for the next action.
+- **Tree protection always planned**: every tree step includes the gardener's payment; if you have too little, it shows in orange with how many to buy.
+- **Hespori timer**: starts when you plant the seed (or with the *Planted now* button), keeps counting while you are offline, shows an infobox and notifies you when Hespori is fully grown.
 - **English or Dutch**: choose the panel language in the settings (Language / Taal).
 - **Step-by-step guidance**:
   - highlights the correct right-click option on your teleport item (e.g. *Rub* on a Skills necklace),

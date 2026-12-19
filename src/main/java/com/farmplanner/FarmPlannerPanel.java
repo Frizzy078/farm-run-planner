@@ -44,6 +44,10 @@ class FarmPlannerPanel extends PluginPanel
 	private final JButton saplingPlanButton = new JButton();
 	private final JButton saplingClearButton = new JButton();
 	private boolean showingSaplingIntro = true;
+	private final JLabel hesporiLabel = new JLabel();
+	private final javax.swing.Timer hesporiTicker = new javax.swing.Timer(20_000, e -> refreshHespori());
+	private final JButton hesporiPlantedButton = new JButton();
+	private final JButton hesporiClearButton = new JButton();
 	private boolean bankSeen;
 	/** Laatst getoonde plan, zodat de tekst bij een taalwissel ververst kan worden. */
 	private boolean showingIntro = true;
@@ -59,6 +63,19 @@ class FarmPlannerPanel extends PluginPanel
 		JPanel header = new JPanel(new GridLayout(0, 1, 0, 4));
 		header.add(title);
 		header.add(status);
+
+		// ---- Hespori-timer
+		hesporiPlantedButton.addActionListener(e -> plugin.markHesporiPlantedNow());
+		hesporiClearButton.addActionListener(e -> plugin.clearHespori());
+		hesporiPlantedButton.setFont(FontManager.getRunescapeSmallFont());
+		hesporiClearButton.setFont(FontManager.getRunescapeSmallFont());
+		JPanel hesporiButtons = new JPanel(new GridLayout(1, 2, 5, 0));
+		hesporiButtons.add(hesporiPlantedButton);
+		hesporiButtons.add(hesporiClearButton);
+		header.add(hesporiLabel);
+		header.add(hesporiButtons);
+		// Elke 20 seconden de resterende tijd bijwerken, ook als je uitgelogd bent.
+		hesporiTicker.start();
 
 		// ---- Tabblad Run
 		JComboBox<RunType> runSelect = new JComboBox<>(RunType.values());
@@ -133,6 +150,12 @@ class FarmPlannerPanel extends PluginPanel
 		saplingClearButton.setText(l.t("Stop", "Stop"));
 		tabs.setTitleAt(0, l.t("Farm run", "Farm run"));
 		tabs.setTitleAt(1, l.t("Saplings", "Saplings"));
+		hesporiPlantedButton.setText(l.t("Planted now", "Nu geplant"));
+		hesporiPlantedButton.setToolTipText(l.t(
+			"Start the Hespori timer (it also starts by itself when you plant the seed)",
+			"Start de Hespori-timer (start ook vanzelf als je het zaad plant)"));
+		hesporiClearButton.setText(l.t("Clear", "Wis"));
+		refreshHespori();
 		setBankSeen(bankSeen);
 		if (showingIntro)
 		{
@@ -142,6 +165,23 @@ class FarmPlannerPanel extends PluginPanel
 		{
 			showSaplingIntro();
 		}
+	}
+
+	/** Stopt de klok van het paneel (plugin uitgezet). */
+	void dispose()
+	{
+		hesporiTicker.stop();
+	}
+
+	/** Zet de Hespori-regel bovenin op de juiste tijd. */
+	void refreshHespori()
+	{
+		long planted = plugin.getHesporiPlantedAt();
+		long now = System.currentTimeMillis();
+		hesporiLabel.setText(HesporiTimer.status(planted, now, lang()));
+		boolean ready = planted != HesporiTimer.NONE && HesporiTimer.readyAt(planted) <= now;
+		hesporiLabel.setForeground(ready ? ColorScheme.PROGRESS_COMPLETE_COLOR
+			: planted == HesporiTimer.NONE ? ColorScheme.MEDIUM_GRAY_COLOR : ColorScheme.LIGHT_GRAY_COLOR);
 	}
 
 	// ------------------------------------------------------------------ tabblad Saplings

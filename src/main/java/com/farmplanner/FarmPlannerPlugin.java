@@ -22,6 +22,7 @@ import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.ObjectComposition;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Scene;
@@ -36,10 +37,14 @@ import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.MenuEntryAdded;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
+import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.Notifier;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.Plugin;
@@ -47,6 +52,7 @@ import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.ui.overlay.infobox.InfoBoxManager;
 import net.runelite.client.util.ColorUtil;
 import net.runelite.client.util.Text;
 
@@ -80,6 +86,15 @@ public class FarmPlannerPlugin extends Plugin
 
 	@Inject
 	private FarmPlannerConfig config;
+
+	@Inject
+	private ConfigManager configManager;
+
+	@Inject
+	private InfoBoxManager infoBoxManager;
+
+	@Inject
+	private Notifier notifier;
 
 	@Inject
 	private BankHighlightOverlay bankOverlay;
@@ -116,6 +131,15 @@ public class FarmPlannerPlugin extends Plugin
 	private volatile Set<Integer> saplingMissing = Collections.emptySet();
 	/** Staat het tabblad Saplings open? Dan markeert de bank de sapling-spullen. */
 	private volatile boolean saplingTabActive;
+
+	// ---- Hespori-timer (echte tijd, loopt door als je uitgelogd bent)
+	private static final String HESPORI_KEY = "hesporiPlantedAt";
+	private static final int HESPORI_PLANT_DISTANCE = 5;
+	private volatile long hesporiPlantedAt = HesporiTimer.NONE;
+	private GameObject hesporiPatch;
+	private int lastHesporiSeeds = -1;
+	private boolean hesporiNotified;
+	private HesporiInfoBox hesporiInfoBox;
 	private int lastPaymentCount = -1;
 	private WorldPoint ourHintArrow;
 	private int tickCounter;
@@ -140,11 +164,14 @@ public class FarmPlannerPlugin extends Plugin
 		overlayManager.add(bankOverlay);
 		overlayManager.add(patchOverlay);
 		overlayManager.add(teleportOverlay);
+		hesporiInfoBox = new HesporiInfoBox(itemManager.getImage(ItemID.HESPORI_SEED), this);
+		infoBoxManager.addInfoBox(hesporiInfoBox);
 
 		clientThread.invokeLater(() ->
 		{
 			if (client.getGameState() == GameState.LOGGED_IN)
 			{
+				loadHespori();
 				store(INVENTORY, client.getItemContainer(INVENTORY));
 				store(EQUIPMENT, client.getItemContainer(EQUIPMENT));
 				store(BANK, client.getItemContainer(BANK));
@@ -160,6 +187,10 @@ public class FarmPlannerPlugin extends Plugin
 		overlayManager.remove(bankOverlay);
 		overlayManager.remove(patchOverlay);
 		overlayManager.remove(teleportOverlay);
+		infoBoxManager.removeInfoBox(hesporiInfoBox);
+		panel.dispose();
+		hesporiPatch = null;
+		lastHesporiSeeds = -1;
 		clientThread.invokeLater(this::clearOurHintArrow);
 		containers.clear();
 		patchObjects.clear();
@@ -183,6 +214,7 @@ public class FarmPlannerPlugin extends Plugin
 		if (id == INVENTORY)
 		{
 			checkSeedPlanted(event.getItemContainer());
+			checkHesporiPlanted(event.getItemContainer());
 		}
 	}
 
@@ -318,7 +350,8 @@ public class FarmPlannerPlugin extends Plugin
 		if (lastSeedCount >= 0 && now < lastSeedCount && isNearPatch())
 		{
 			lastSeedCount = -1;
-			if (step.getPayment() != null)
+			// Alleen wachten op betalen als je de betaling ook bij je hebt.
+			if (step.getPayment() != null && paymentCount(step) >= step.getPaymentQty())
 			{
 				awaitingPayment = true;
 				lastPaymentCount = paymentCount(step);
@@ -601,12 +634,20 @@ public class FarmPlannerPlugin extends Plugin
 		{
 			patchObjects.add(event.getGameObject());
 		}
+		if (event.getGameObject().getId() == ObjectID.HESPORI_PATCH)
+		{
+			hesporiPatch = event.getGameObject();
+		}
 	}
 
 	@Subscribe
 	public void onGameObjectDespawned(GameObjectDespawned event)
 	{
 		patchObjects.remove(event.getGameObject());
+		if (event.getGameObject() == hesporiPatch)
+		{
+			hesporiPatch = null;
+		}
 	}
 
 	@Subscribe
@@ -615,12 +656,18 @@ public class FarmPlannerPlugin extends Plugin
 		if (event.getGameState() == GameState.LOADING || event.getGameState() == GameState.LOGIN_SCREEN)
 		{
 			patchObjects.clear();
+			hesporiPatch = null;
+		}
+		if (event.getGameState() == GameState.LOGGED_IN)
+		{
+			loadHespori();
 		}
 	}
 
 	private void scanScene()
 	{
 		patchObjects.clear();
+		hesporiPatch = null;
 		Scene scene = client.getTopLevelWorldView().getScene();
 		Tile[][][] tiles = scene.getTiles();
 		for (Tile[][] plane : tiles)
@@ -638,6 +685,10 @@ public class FarmPlannerPlugin extends Plugin
 						if (o != null && PatchIds.isAnyPatch(o.getId()))
 						{
 							patchObjects.add(o);
+						}
+						if (o != null && o.getId() == ObjectID.HESPORI_PATCH)
+						{
+							hesporiPatch = o;
 						}
 					}
 				}
@@ -669,6 +720,114 @@ public class FarmPlannerPlugin extends Plugin
 	public void onGameTick(GameTick tick)
 	{
 		updateHintArrow();
+		updateHespori();
+	}
+
+	// ------------------------------------------------------------------ Hespori
+
+	@Subscribe
+	public void onRuneScapeProfileChanged(RuneScapeProfileChanged event)
+	{
+		// Ander account (of account net bekend na inloggen): zijn eigen Hespori-tijd laden.
+		loadHespori();
+	}
+
+	/** Laadt de opgeslagen planttijd van dit account. */
+	private void loadHespori()
+	{
+		Long saved = configManager.getRSProfileConfiguration(FarmPlannerConfig.GROUP, HESPORI_KEY, Long.class);
+		long value = saved == null ? HesporiTimer.NONE : saved;
+		if (value != hesporiPlantedAt)
+		{
+			hesporiPlantedAt = value;
+			hesporiNotified = false;
+		}
+		refreshHesporiPanel();
+	}
+
+	private void setHesporiPlantedAt(long value)
+	{
+		if (value == hesporiPlantedAt)
+		{
+			return;
+		}
+		hesporiPlantedAt = value;
+		hesporiNotified = false;
+		if (value == HesporiTimer.NONE)
+		{
+			configManager.unsetRSProfileConfiguration(FarmPlannerConfig.GROUP, HESPORI_KEY);
+		}
+		else
+		{
+			configManager.setRSProfileConfiguration(FarmPlannerConfig.GROUP, HESPORI_KEY, value);
+		}
+		refreshHesporiPanel();
+	}
+
+	long getHesporiPlantedAt()
+	{
+		return hesporiPlantedAt;
+	}
+
+	/** Knop in het paneel: ik heb net geplant. */
+	void markHesporiPlantedNow()
+	{
+		clientThread.invokeLater(() -> setHesporiPlantedAt(System.currentTimeMillis()));
+	}
+
+	/** Knop in het paneel: timer wissen. */
+	void clearHespori()
+	{
+		clientThread.invokeLater(() -> setHesporiPlantedAt(HesporiTimer.NONE));
+	}
+
+	private void refreshHesporiPanel()
+	{
+		SwingUtilities.invokeLater(() -> panel.refreshHespori());
+	}
+
+	/** Hespori seed minder geworden naast de Hespori-patch: net geplant. */
+	private void checkHesporiPlanted(ItemContainer inventory)
+	{
+		int now = inventory == null ? 0 : inventory.count(ItemID.HESPORI_SEED);
+		Player p = client.getLocalPlayer();
+		if (lastHesporiSeeds >= 0 && now < lastHesporiSeeds && hesporiPatch != null && p != null
+			&& hesporiPatch.getWorldLocation().distanceTo(p.getWorldLocation()) <= HESPORI_PLANT_DISTANCE)
+		{
+			setHesporiPlantedAt(System.currentTimeMillis());
+		}
+		lastHesporiSeeds = now;
+	}
+
+	/** Kijkt naar de patch (als die in beeld is) en geeft een melding als Hespori klaar is. */
+	private void updateHespori()
+	{
+		long nowMs = System.currentTimeMillis();
+		if (hesporiPatch != null)
+		{
+			ObjectComposition def = client.getObjectDefinition(ObjectID.HESPORI_PATCH);
+			if (def != null && def.getImpostorIds() != null)
+			{
+				ObjectComposition shown = def.getImpostor();
+				if (shown != null)
+				{
+					HesporiTimer.Stage stage = HesporiTimer.stageFor(shown.getId());
+					setHesporiPlantedAt(HesporiTimer.reconcile(hesporiPlantedAt, stage, nowMs));
+				}
+			}
+		}
+
+		long ready = HesporiTimer.readyAt(hesporiPlantedAt);
+		if (ready != HesporiTimer.NONE && nowMs >= ready && !hesporiNotified)
+		{
+			hesporiNotified = true;
+			refreshHesporiPanel();
+			if (config.hesporiNotify())
+			{
+				notifier.notify(getLanguage().t("Your Hespori is fully grown and ready to fight!",
+					"Je Hespori is volgroeid en klaar om te verslaan!"));
+			}
+		}
 	}
 
 	private void updateHintArrow()

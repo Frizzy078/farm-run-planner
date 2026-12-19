@@ -101,7 +101,7 @@ public final class PlanBuilder
 				plan.addXp(seedDef.getXpPlant() + compostXp(compost), seedDef.getXpLater());
 				if (options.isPayProtection())
 				{
-					takePayment(seedDef, patch, left, plan, step);
+					takePayment(seedDef, left, plan, step);
 				}
 			}
 			plan.addStep(step);
@@ -117,6 +117,8 @@ public final class PlanBuilder
 		{
 			return plan;
 		}
+
+		warnShortPayments(owned, plan);
 
 		// 3. Gereedschap.
 		addTools(type, owned, plan);
@@ -158,26 +160,49 @@ public final class PlanBuilder
 		}
 	}
 
-	private static void takePayment(Seed seed, Patch patch, OwnedItems left, FarmPlan plan, FarmPlan.Step step)
+	/**
+	 * De betaling voor de gardener gaat altijd mee in de stap en de meeneemlijst,
+	 * ook als je (nog) te weinig hebt: dan staat hij oranje en krijg je een waarschuwing.
+	 */
+	private static void takePayment(Seed seed, OwnedItems left, FarmPlan plan, FarmPlan.Step step)
 	{
 		if (seed.getPaymentItem() == null)
 		{
 			return;
 		}
 		OwnedItems.Entry pay = left.get(seed.getPaymentItem());
-		if (pay != null && pay.getQuantity() >= seed.getPaymentQty())
+		plan.need(seed.getPaymentItem(), seed.getPaymentQty(), pay);
+		if (pay != null)
 		{
 			left.use(pay.getName(), seed.getPaymentQty());
-			plan.withdraw(pay, seed.getPaymentQty());
-			step.setPayment(seed.getPaymentLabel(plan.getLanguage()), pay.getName());
 		}
-		else
+		step.setPayment(seed.getPaymentLabel(plan.getLanguage()), seed.getPaymentItem(), seed.getPaymentQty());
+	}
+
+	/** Waarschuwing per betaal-item waar je te weinig van hebt. */
+	private static void warnShortPayments(OwnedItems owned, FarmPlan plan)
+	{
+		Map<String, Integer> needed = new java.util.LinkedHashMap<>();
+		for (FarmPlan.Step s : plan.getActiveSteps())
 		{
-			Language lang = plan.getLanguage();
-			String tree = seed.getItemName().replace(" sapling", "");
-			String label = seed.getPaymentLabel(lang) + " (" + seed.getPaymentItem() + ")";
-			plan.warn(lang.t("No protection for " + tree + " in " + patch.getLocation() + ": you are missing " + label + ".",
-				"Geen bescherming voor " + tree + " in " + patch.getLocation() + ": je mist " + label + "."));
+			if (s.getPaymentItem() != null)
+			{
+				needed.merge(s.getPaymentItem(), s.getPaymentQty(), Integer::sum);
+			}
+		}
+		Language lang = plan.getLanguage();
+		for (Map.Entry<String, Integer> e : needed.entrySet())
+		{
+			int have = owned.count(e.getKey());
+			int need = e.getValue();
+			if (have < need)
+			{
+				plan.warn(lang.t(
+					"Protection: you have " + have + " " + e.getKey() + ", need " + need + " - buy " + (need - have)
+						+ " more (e.g. at the Grand Exchange) so every tree is protected.",
+					"Bescherming: je hebt " + have + " " + e.getKey() + ", nodig " + need + " - koop er nog "
+						+ (need - have) + " (bijv. op de Grand Exchange) zodat elke boom beschermd is."));
+			}
 		}
 	}
 

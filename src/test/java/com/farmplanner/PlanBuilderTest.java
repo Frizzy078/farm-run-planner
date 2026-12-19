@@ -113,13 +113,15 @@ public class PlanBuilderTest
 		OwnedItems owned = bank("Yew sapling", 2, "Cactus spine", 15, "Spade", 1, "Rake", 1, "Coins", 1000);
 		FarmPlan plan = PlanBuilder.build(RunType.TREE, owned, 60, 1, NL);
 		assertEquals(2, plan.getPlantedCount());
-		// 10 spines per Yew: eerste boom betaald, tweede niet (5 over)
-		assertEquals(Integer.valueOf(10), plan.getWithdraw().get("Cactus spine"));
+		// 10 spines per Yew: beide bomen staan in de lijst, je hebt er 5 te weinig
+		assertEquals(Integer.valueOf(20), plan.getWithdraw().get("Cactus spine"));
 		assertEquals("10 cactus spines", plan.getActiveSteps().get(0).getPayment());
+		assertEquals("10 cactus spines", plan.getActiveSteps().get(1).getPayment());
+		assertEquals(10, plan.getActiveSteps().get(1).getPaymentQty());
 		assertEquals("Cactus spine", plan.getActiveSteps().get(0).getPaymentItem());
 		assertEquals("Fayeth", plan.getActiveSteps().get(0).getPatch().getGardener());
-		assertNull(plan.getActiveSteps().get(1).getPayment());
-		assertTrue(plan.getWarnings().stream().anyMatch(w -> w.startsWith("Geen bescherming voor Yew")));
+		assertTrue(plan.getWarnings().stream().anyMatch(w -> w.startsWith(
+			"Bescherming: je hebt 15 Cactus spine, nodig 20 - koop er nog 5")));
 		// XP: 2 x 81 planten nu, 2 x 7069.9 check-health later
 		assertEquals(162, plan.getXpNow(), 0.01);
 		assertEquals(14139.8, plan.getXpLater(), 0.01);
@@ -192,7 +194,7 @@ public class PlanBuilderTest
 			"Law rune", 10, "Air rune", 50, "Water rune", 50);
 		FarmPlan tree = PlanBuilder.build(RunType.TREE, owned, 60, 1, PlanOptions.defaults());
 		assertEquals(Language.ENGLISH, tree.getLanguage());
-		assertTrue(tree.getWarnings().stream().anyMatch(w -> w.startsWith("No protection for Yew")));
+		assertTrue(tree.getWarnings().stream().anyMatch(w -> w.startsWith("Protection: you have 15 Cactus spine, need 20")));
 		assertTrue(tree.getWarnings().contains("You need 400 coins, but you only have 100."));
 		assertEquals("Best tree for your level: Yew (level 60) - 7,151 XP per tree (81 planting + 7,070 check-health).",
 			tree.getSaplingAdvice().get(0));
@@ -216,5 +218,24 @@ public class PlanBuilderTest
 				assertNull(p.getGardener());
 			}
 		}
+	}
+
+	@Test
+	public void paymentIsAlwaysPlannedEvenWithoutItems()
+	{
+		OwnedItems owned = bank("Yew sapling", 3, "Magic sapling", 1, "Spade", 1, "Rake", 1, "Coins", 5000);
+		FarmPlan plan = PlanBuilder.build(RunType.TREE, owned, 80, 1, NL);
+		assertEquals(4, plan.getPlantedCount());
+		for (FarmPlan.Step s : plan.getActiveSteps())
+		{
+			assertTrue(s.getSeed() + " zonder betaling", s.getPayment() != null);
+		}
+		assertEquals(Integer.valueOf(25), plan.getWithdraw().get("Coconut"));
+		assertEquals(Integer.valueOf(30), plan.getWithdraw().get("Cactus spine"));
+		// niet in de bank, dus niets om te markeren, maar wel oranje in de lijst
+		java.util.Map<String, Integer> carried = new java.util.HashMap<>();
+		assertEquals(0, plan.countCarried("Cactus spine", carried));
+		carried.put("cactus spine", 30); // noted telt ook (zelfde naam)
+		assertEquals(30, plan.countCarried("Cactus spine", carried));
 	}
 }

@@ -22,6 +22,7 @@ public final class FarmPlan
 		private int seedItemId = -1;
 		private String payment;
 		private String paymentItem;
+		private int paymentQty;
 
 		Step(Patch patch, String teleport, String seed, String compost)
 		{
@@ -81,10 +82,17 @@ public final class FarmPlan
 			return payment;
 		}
 
-		void setPayment(String payment, String paymentItem)
+		void setPayment(String payment, String paymentItem, int paymentQty)
 		{
 			this.payment = payment;
 			this.paymentItem = paymentItem;
+			this.paymentQty = paymentQty;
+		}
+
+		/** Hoeveel van het betaal-item de gardener wil (bijv. 10). */
+		public int getPaymentQty()
+		{
+			return paymentQty;
 		}
 
 		/** Item waarmee je de gardener betaalt (bijv. "Cactus spine"), of null. */
@@ -144,6 +152,22 @@ public final class FarmPlan
 		withdraw.merge(item.getName(), amount, Integer::sum);
 		highlightIds.add(item.getId());
 		withdrawIds.put(item.getName(), item.getId());
+	}
+
+	/**
+	 * Iets wat je nodig hebt, ook als je het (nog) niet hebt: dan staat het oranje in de lijst.
+	 *
+	 * @param owned het item in je bank, of null als je het niet hebt
+	 */
+	void need(String name, int amount, OwnedItems.Entry owned)
+	{
+		String key = owned != null ? owned.getName() : name;
+		withdraw.merge(key, amount, Integer::sum);
+		if (owned != null)
+		{
+			highlightIds.add(owned.getId());
+			withdrawIds.put(key, owned.getId());
+		}
 	}
 
 	/** Voor herbruikbare items: hooguit 1 meenemen. */
